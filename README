@@ -1,0 +1,54 @@
+Catană Ioan-Alexandru
+Applied Cryptography Lab: Key Exchange
+
+Overview
+--------
+This project implements a Diffie-Hellman (DH) key exchange between a client (`dhe.c`) and a server (`dhe_server.c`)
+using shared parameters from `dhparam.pem`, followed by encrypted server-to-client file transfer (Bonus 2).
+I included the compiled binaries in the `distrib` directory. They are aarch64 macOS executables (I hope they're OK, I
+saw you are using an Apple laptop in class). If not, I included some screenshots for demonstrative purposes.
+
+How It Works
+------------
+1. Both client and server read the 2048-bit DH parameters (P and G) from `dhparam.pem` and generate their own DH key
+   pairs (`DH_generate_key`).
+2. They exchange their 256-byte public keys over TCP and compute the same shared secret (`DH_compute_key`).
+3. Both sides derive a 32-byte AES-256 key from the shared secret using SHA-256 (`EVP_Digest` with `EVP_sha256()`).
+4. The server generates a random 16-byte IV (`RAND_bytes`), sends it, and streams the requested file encrypted with
+   AES-256-CBC (`EVP_Encrypt*`).
+5. The client receives the IV and ciphertext until EOF, decrypts it with AES-256-CBC (`EVP_Decrypt*`), and writes the
+   result to disk.
+
+Building
+--------
+Built and tested on a Mac running macOS 15 Sequoia with OpenSSL 3 installed via the Homebrew package manager
+(configured in `Makefile` via `brew --prefix openssl@3`):
+    make          # builds .obj/dhe and .obj/dhe_server
+    make clean    # removes .obj
+
+I think the Makefile can be easily tweaked to work for Linux.
+
+Running
+-------
+Start the server and client in separate terminals from this directory:
+    # Terminal 1 - Server (defaults: -i 127.0.0.1 -p 1337 -f smallfile.dat)
+    .obj/dhe_server -f <file_to_send>
+
+    # Terminal 2 - Client (defaults: -i 127.0.0.1 -p 1337 -f recv_file)
+    .obj/dhe -f <output_file>
+
+Or use the default Makefile targets:
+    make start_server
+    make start_client
+
+Verify that both sides print the same exchanged secret key and that the received file matches the original
+(`diff <file_to_send> <output_file>`).
+
+AI Usage Disclosure
+-------------------
+An AI coding assistant was used during this lab to:
+- Reformat `dhe.c` after manually formatting `dhe_server.c` to my personal liking (too lazy to do it twice)
+- Figure out missing or redundant imports
+- Adapt the C89 style variable declarations into a more "modern" style. I dislike having all my variables at the top
+- Clean up types and unused variables to compile cleanly with `-Wall -Werror -Wno-deprecated-declarations`.
+- Explain OpenSSL `const` pointer semantics, `clangd` configuration issues, and usage details.
