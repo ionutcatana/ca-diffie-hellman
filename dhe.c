@@ -71,9 +71,9 @@ int main(int argc, char *argv[]) {
 		case 'p':
 			server_port = atoi(optarg);
 			break;
-		// case 'f':
-		// 	filename = optarg;
-		// 	break;
+		case 'f':
+			filename = optarg;
+			break;
 		default:
 			fprintf(stderr, "Usage %s [-i SERVER_IP] [-p PORT] [-f RECV_FILENAME]\n", argv[0]);
 			exit(EXIT_FAILURE);
@@ -125,7 +125,6 @@ int main(int argc, char *argv[]) {
 	/* Open file */
 	int file_fd = open(filename, O_WRONLY | O_CREAT | O_TRUNC, 0644);
 	CHECK(file_fd >= 0, "open");
-	// int file_size;
 	int total = 0;
 
 	/* Connect */
