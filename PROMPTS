@@ -1,0 +1,11 @@
+dhe.c is good. fix the missing imports in dhe.h fix the formatting in dhe_server.c
+in both files dhe.c and dhe_server.c, clean up the forward declaration of variables (at the top of the function) as much as possible. Keep the names. Move them to their proper scopes, or closer to their first use.
+stick the `*` on the function and variable names (without a space between them)
+why are pub_key and priv_key const?
+modify the type of the variable.
+what's the unix command to format this readme to 120 columns?
+Can you remove redundant imports?
+Extract the identical functions from dhe.c and dhe_server.c to separate files (one per function), respecting the "dhe_" suffix naming. Add the prototypes to the common header files.
+Extract write_all too.
+Refactor dhe.c and dhe_server.c; Their main functions are too cognitively loaded. Split the program into smaller parts.
+Identify common functions, add them to the common header and extract the implementation into separate files.
