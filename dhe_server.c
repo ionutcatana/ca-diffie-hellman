@@ -49,7 +49,7 @@ void my_receive(int sockfd, unsigned char *buffer, int length) {
 int main(int argc, char *argv[]) {
 	unsigned int serv_port = 1337;
 	char *serv_ip = "127.0.0.1";
-	char *filename = "smallfile.dat";
+	// char *filename = "smallfile.dat";
 
 	// get arg params
 	int opt = 0;
@@ -61,9 +61,9 @@ int main(int argc, char *argv[]) {
 		case 'p':
 			serv_port = atoi(optarg);
 			break;
-		case 'f':
-			filename = optarg;
-			break;
+		// case 'f':
+		// 	filename = optarg;
+		// 	break;
 		default:
 			fprintf(stderr, "Usage %s [-i IP] [-p PORT] [-f FILENAME]\n", argv[0]);
 			exit(EXIT_FAILURE);
@@ -159,10 +159,10 @@ int main(int argc, char *argv[]) {
 		BN_free(pub_key_theirs);
 	}
 
-	char buf[MAXSIZE];
+	// char buf[MAXSIZE];
 	int file_fd;
-	char file_size[256];
-	size_t bytes_sent, bytes_read;
+	// char file_size[256];
+	// size_t bytes_sent, bytes_read;
 	close(listen_fd);
 	close(file_fd);
 
