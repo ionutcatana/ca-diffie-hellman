@@ -46,6 +46,16 @@ void my_receive(int sockfd, unsigned char *buffer, int length) {
 	}
 }
 
+void write_all(int fd, const unsigned char *buffer, size_t length) {
+	size_t bytes_written = 0;
+	while (bytes_written < length) {
+		ssize_t rc = write(fd, buffer + bytes_written, length - bytes_written);
+		CHECK(rc >= 0, "write");
+
+		bytes_written += rc;
+	}
+}
+
 int main(int argc, char *argv[]) {
 	unsigned int server_port = 1337;
 	char *server_ip = "127.0.0.1";
@@ -116,10 +126,10 @@ int main(int argc, char *argv[]) {
 	int file_fd = open(filename, O_WRONLY | O_CREAT | O_TRUNC, 0644);
 	CHECK(file_fd >= 0, "open");
 	// int file_size;
-	// int total = 0;
+	int total = 0;
 
 	/* Connect */
-	struct timeval start, connect_done; // , transfer_done;
+	struct timeval start, connect_done, transfer_done;
 	gettimeofday(&start, NULL);
 	int ret = connect (client_sockfd, (struct sockaddr *) &server_addr, server_len);
 	gettimeofday(&connect_done, NULL);
@@ -161,6 +171,40 @@ int main(int argc, char *argv[]) {
 		printf("%02X", buf_secret_key[k]);
 	}
 	printf("\n");
+
+	// Derive AES-256 key from DH secret, receive IV, and decrypt incoming file
+	unsigned char key[EVP_MAX_MD_SIZE];
+	unsigned int key_len = 0;
+	CHECK(EVP_Digest(buf_secret_key, (size_t)n, key, &key_len, EVP_sha256(), NULL) == 1, "EVP_Digest");
+
+	unsigned char iv[16];
+	my_receive(client_sockfd, iv, sizeof(iv));
+
+	EVP_CIPHER_CTX *ctx = EVP_CIPHER_CTX_new();
+	CHECK(ctx != NULL, "EVP_CIPHER_CTX_new");
+	CHECK(EVP_DecryptInit_ex(ctx, EVP_aes_256_cbc(), NULL, key, iv) == 1, "EVP_DecryptInit_ex");
+
+	unsigned char buf[MAXSIZE];
+	unsigned char outbuf[MAXSIZE + EVP_MAX_BLOCK_LENGTH];
+	int outlen = 0;
+	ssize_t bytes_read;
+	while ((bytes_read = recv(client_sockfd, buf, sizeof(buf), 0)) > 0) {
+		CHECK(EVP_DecryptUpdate(ctx, outbuf, &outlen, buf, (int)bytes_read) == 1, "EVP_DecryptUpdate");
+		write_all(file_fd, outbuf, (size_t)outlen);
+		total += outlen;
+	}
+	CHECK(bytes_read >= 0, "recv");
+
+	CHECK(EVP_DecryptFinal_ex(ctx, outbuf, &outlen) == 1, "EVP_DecryptFinal_ex");
+	write_all(file_fd, outbuf, (size_t)outlen);
+	total += outlen;
+
+	gettimeofday(&transfer_done, NULL);
+	printf("[client] Received and decrypted %d bytes into %s\n", total, filename);
+
+	EVP_CIPHER_CTX_free(ctx);
+	close(file_fd);
+	close(client_sockfd);
 
 	BN_free(pub_key_theirs);
 	DH_free(tdh);

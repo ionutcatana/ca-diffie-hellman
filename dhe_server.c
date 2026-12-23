@@ -46,10 +46,20 @@ void my_receive(int sockfd, unsigned char *buffer, int length) {
 	}
 }
 
+void send_all(int sockfd, const unsigned char *buffer, size_t length) {
+	size_t bytes_sent = 0;
+	while (bytes_sent < length) {
+		ssize_t rc = send(sockfd, buffer + bytes_sent, length - bytes_sent, 0);
+		CHECK(rc >= 0, "send");
+
+		bytes_sent += rc;
+	}
+}
+
 int main(int argc, char *argv[]) {
 	unsigned int serv_port = 1337;
 	char *serv_ip = "127.0.0.1";
-	// char *filename = "smallfile.dat";
+	char *filename = "smallfile.dat";
 
 	// get arg params
 	int opt = 0;
@@ -61,9 +71,9 @@ int main(int argc, char *argv[]) {
 		case 'p':
 			serv_port = atoi(optarg);
 			break;
-		// case 'f':
-		// 	filename = optarg;
-		// 	break;
+		case 'f':
+			filename = optarg;
+			break;
 		default:
 			fprintf(stderr, "Usage %s [-i IP] [-p PORT] [-f FILENAME]\n", argv[0]);
 			exit(EXIT_FAILURE);
@@ -156,15 +166,46 @@ int main(int argc, char *argv[]) {
 		}
 		printf("\n");
 
+		// Derive AES-256 key from DH secret, send random IV, and send encrypted file
+		unsigned char key[EVP_MAX_MD_SIZE];
+		unsigned int key_len = 0;
+		CHECK(EVP_Digest(buf_secret_key, (size_t)n, key, &key_len, EVP_sha256(), NULL) == 1, "EVP_Digest");
+
+		unsigned char iv[16];
+		CHECK(RAND_bytes(iv, sizeof(iv)) == 1, "RAND_bytes");
+		send_all(connect_fd, iv, sizeof(iv));
+
+		int file_fd = open(filename, O_RDONLY);
+		CHECK(file_fd >= 0, "open");
+
+		EVP_CIPHER_CTX *ctx = EVP_CIPHER_CTX_new();
+		CHECK(ctx != NULL, "EVP_CIPHER_CTX_new");
+		CHECK(EVP_EncryptInit_ex(ctx, EVP_aes_256_cbc(), NULL, key, iv) == 1, "EVP_EncryptInit_ex");
+
+		unsigned char buf[MAXSIZE];
+		unsigned char outbuf[MAXSIZE + EVP_MAX_BLOCK_LENGTH];
+		int outlen = 0;
+		size_t bytes_sent = 0;
+		ssize_t bytes_read;
+		while ((bytes_read = read(file_fd, buf, sizeof(buf))) > 0) {
+			CHECK(EVP_EncryptUpdate(ctx, outbuf, &outlen, buf, (int)bytes_read) == 1, "EVP_EncryptUpdate");
+			send_all(connect_fd, outbuf, (size_t)outlen);
+			bytes_sent += (size_t)bytes_read;
+		}
+		CHECK(bytes_read >= 0, "read");
+
+		CHECK(EVP_EncryptFinal_ex(ctx, outbuf, &outlen) == 1, "EVP_EncryptFinal_ex");
+		send_all(connect_fd, outbuf, (size_t)outlen);
+
+		printf("[server] Encrypted and sent %zu bytes from %s\n", bytes_sent, filename);
+
+		EVP_CIPHER_CTX_free(ctx);
+		close(file_fd);
+		close(connect_fd);
 		BN_free(pub_key_theirs);
 	}
 
-	// char buf[MAXSIZE];
-	int file_fd;
-	// char file_size[256];
-	// size_t bytes_sent, bytes_read;
 	close(listen_fd);
-	close(file_fd);
 
 	DH_free(tdh);
 	return 0;
