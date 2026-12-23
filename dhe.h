@@ -1,6 +1,7 @@
 #ifndef POLITEHNICA_LAB4_DHE
 #define POLITEHNICA_LAB4_DHE
 
+#include <openssl/evp.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -17,5 +18,9 @@
 			exit(EXIT_FAILURE);		\
 		}					\
 	} while (0)
+
+EVP_PKEY *__read_pg_from_file(const char *filename);
+void my_receive(int sockfd, unsigned char *buffer, int length);
+void send_all(int sockfd, const unsigned char *buffer, size_t length);
 
 #endif

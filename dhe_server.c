@@ -1,8 +1,6 @@
-#include <openssl/bio.h>
 #include <openssl/bn.h>
 #include <openssl/core_names.h>
 #include <openssl/evp.h>
-#include <openssl/pem.h>
 #include <openssl/rand.h>
 #include <sys/socket.h>
 #include <arpa/inet.h>
@@ -11,44 +9,6 @@
 #include <unistd.h>
 
 #include "dhe.h"
-
-/**
- * Open file <filename>, read public Diffie-Hellman parameters P and G and store them in <pdhm>
- * @param pdhm Diffie-Hellman key exchange context
- * @param filename file from which to read P and G
- */
-EVP_PKEY *__read_pg_from_file(const char *filename) {
-	/* Get DH modulus and generator (P and G) */
-	BIO *pbio = BIO_new_file(filename, "r");
-	CHECK(pbio != NULL, "BIO_new_file");
-
-	/* Read P and G from f */
-	EVP_PKEY *params = PEM_read_bio_Parameters(pbio, NULL);
-	CHECK(params != NULL, "PEM_read_bio_Parameters");
-
-	BIO_free(pbio);
-	return params;
-}
-
-void my_receive(int sockfd, unsigned char *buffer, int length) {
-	int bytes_received = 0;
-	while (bytes_received < length) {
-		int rc = recv(sockfd, buffer + bytes_received, length - bytes_received, 0);
-		CHECK(rc >= 0, "recv");
-
-		bytes_received += rc;
-	}
-}
-
-void send_all(int sockfd, const unsigned char *buffer, size_t length) {
-	size_t bytes_sent = 0;
-	while (bytes_sent < length) {
-		ssize_t rc = send(sockfd, buffer + bytes_sent, length - bytes_sent, 0);
-		CHECK(rc >= 0, "send");
-
-		bytes_sent += rc;
-	}
-}
 
 int main(int argc, char *argv[]) {
 	unsigned int serv_port = 1337;
