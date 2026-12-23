@@ -81,7 +81,7 @@ int main(int argc, char *argv[]) {
 
 	// TODO 2: obtain the public and private keys in the BIGNUM structs
 	// pub_key and priv_key. Check what methods (DH_get..) may help you do that
-	BIGNUM *pub_key, *priv_key;
+	const BIGNUM *pub_key, *priv_key;
 	DH_get0_key(tdh, &pub_key, &priv_key);
 
 	// Export public key to binary and print it
