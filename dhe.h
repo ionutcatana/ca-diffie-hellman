@@ -23,5 +23,11 @@ EVP_PKEY *__read_pg_from_file(const char *filename);
 void my_receive(int sockfd, unsigned char *buffer, int length);
 void send_all(int sockfd, const unsigned char *buffer, size_t length);
 void write_all(int fd, const unsigned char *buffer, size_t length);
+void print_hex(const char *label, const unsigned char *buf, size_t len);
+EVP_PKEY *generate_dh_keypair(EVP_PKEY *dh_params, unsigned char *buf_pubkey_ours, int *pub_len, const char *tag);
+int compute_dh_secret(EVP_PKEY *dh_params, EVP_PKEY *dh_pkey, const unsigned char *buf_pubkey_theirs,
+		      unsigned char *buf_secret_key, size_t secret_buf_len);
+void derive_aes_key(const unsigned char *dh_secret, size_t dh_len, const unsigned char *kem_secret,
+		    size_t kem_len, unsigned char *key);
 
 #endif
