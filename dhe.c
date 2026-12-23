@@ -1,6 +1,6 @@
 #include <openssl/bio.h>
 #include <openssl/bn.h>
-#include <openssl/dh.h>
+#include <openssl/core_names.h>
 #include <openssl/evp.h>
 #include <openssl/pem.h>
 #include <sys/socket.h>
@@ -17,17 +17,17 @@
  * @param pdhm Diffie-Hellman key exchange context
  * @param filename file from which to read P and G
  */
-DH *__read_pg_from_file(const char *filename) {
+EVP_PKEY *__read_pg_from_file(const char *filename) {
 	/* Get DH modulus and generator (P and G) */
 	BIO *pbio = BIO_new_file(filename, "r");
 	CHECK(pbio != NULL, "BIO_new_file");
 
 	/* Read P and G from f */
-	DH *pdh = PEM_read_bio_DHparams(pbio, NULL, NULL, NULL);
-	CHECK(pdh != NULL, "PEM_read_bio_DHparams");
+	EVP_PKEY *params = PEM_read_bio_Parameters(pbio, NULL);
+	CHECK(params != NULL, "PEM_read_bio_Parameters");
 
 	BIO_free(pbio);
-	return pdh;
+	return params;
 }
 
 void my_receive(int sockfd, unsigned char *buffer, int length) {
@@ -85,18 +85,23 @@ int main(int argc, char *argv[]) {
 	}
 
 	// Get fixed parameters
-	DH *tdh = __read_pg_from_file("dhparam.pem");
+	EVP_PKEY *dh_params = __read_pg_from_file("dhparam.pem");
 
 	// TODO 1: obtain DH public key from the parameters already saved in tdh
 	// Check the function DH_generate_key
 	// See documentation at:
 	// https://www.openssl.org/docs/man1.1.0/crypto/
-	CHECK(DH_generate_key(tdh) == 1, "DH_generate_key");
+	EVP_PKEY_CTX *dh_kctx = EVP_PKEY_CTX_new_from_pkey(NULL, dh_params, NULL);
+	CHECK(dh_kctx != NULL, "EVP_PKEY_CTX_new_from_pkey");
+	CHECK(EVP_PKEY_keygen_init(dh_kctx) == 1, "EVP_PKEY_keygen_init");
+	EVP_PKEY *dh_pkey = NULL;
+	CHECK(EVP_PKEY_keygen(dh_kctx, &dh_pkey) == 1, "EVP_PKEY_keygen");
+	EVP_PKEY_CTX_free(dh_kctx);
 
 	// TODO 2: obtain the public and private keys in the BIGNUM structs
 	// pub_key and priv_key. Check what methods (DH_get..) may help you do that
-	const BIGNUM *pub_key, *priv_key;
-	DH_get0_key(tdh, &pub_key, &priv_key);
+	BIGNUM *pub_key = NULL;
+	CHECK(EVP_PKEY_get_bn_param(dh_pkey, OSSL_PKEY_PARAM_PUB_KEY, &pub_key) == 1, "EVP_PKEY_get_bn_param");
 
 	// Export public key to binary and print it
 	int n = BN_num_bytes(pub_key);
@@ -104,6 +109,7 @@ int main(int argc, char *argv[]) {
 	CHECK(PUB_KEY_LEN == n, "DH PUB KEY LEN");
 	unsigned char buf_pubkey_ours[256];
 	BN_bn2bin(pub_key, buf_pubkey_ours);
+	BN_free(pub_key);
 	printf("[client] Our public key is: ");
 	for(int k=0; k<n; k++) {
 		printf("%02X", buf_pubkey_ours[k]);
@@ -158,14 +164,23 @@ int main(int argc, char *argv[]) {
 	// Obtain the secret key
 
 	// TODO 3:get the public key into the BIGNUM buffer pub_key_theirs (what might correspond to BN_bn2bin ?)
-	BIGNUM *pub_key_theirs = BN_bin2bn(buf_pubkey_theirs, PUB_KEY_LEN, NULL);
-	CHECK(pub_key_theirs != NULL, "BN_bin2bn");
+	EVP_PKEY *peer_pkey = EVP_PKEY_new();
+	CHECK(peer_pkey != NULL, "EVP_PKEY_new");
+	CHECK(EVP_PKEY_copy_parameters(peer_pkey, dh_params) == 1, "EVP_PKEY_copy_parameters");
+	CHECK(EVP_PKEY_set1_encoded_public_key(peer_pkey, buf_pubkey_theirs, PUB_KEY_LEN) == 1, "EVP_PKEY_set1_encoded_public_key");
 
 	// TODO 4: compute the secret key from our DH structure and the other party public key
 	// return the length in the integer n, although we expect it to be PUB_KEY_LEN
 	unsigned char buf_secret_key[256];
-	n = DH_compute_key(buf_secret_key, pub_key_theirs, tdh);
-	CHECK(n >= 0, "DH_compute_key");
+	EVP_PKEY_CTX *derive_ctx = EVP_PKEY_CTX_new_from_pkey(NULL, dh_pkey, NULL);
+	CHECK(derive_ctx != NULL, "EVP_PKEY_CTX_new_from_pkey");
+	CHECK(EVP_PKEY_derive_init(derive_ctx) == 1, "EVP_PKEY_derive_init");
+	CHECK(EVP_PKEY_derive_set_peer(derive_ctx, peer_pkey) == 1, "EVP_PKEY_derive_set_peer");
+	size_t secret_len = sizeof(buf_secret_key);
+	CHECK(EVP_PKEY_derive(derive_ctx, buf_secret_key, &secret_len) == 1, "EVP_PKEY_derive");
+	n = (int)secret_len;
+	EVP_PKEY_CTX_free(derive_ctx);
+	EVP_PKEY_free(peer_pkey);
 
 	// Print exchanged secret key
 	printf("[client] Exchanged secret key has %d bytes\n", n);
@@ -260,7 +275,7 @@ int main(int argc, char *argv[]) {
 	close(file_fd);
 	close(client_sockfd);
 
-	BN_free(pub_key_theirs);
-	DH_free(tdh);
+	EVP_PKEY_free(dh_pkey);
+	EVP_PKEY_free(dh_params);
 	return 0;
 }
