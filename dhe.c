@@ -36,7 +36,7 @@ DH *__read_pg_from_file(const char *filename) {
 	return pdh;
 }
 
-void my_receive(int sockfd, char *buffer, int length) {
+void my_receive(int sockfd, unsigned char *buffer, int length) {
 	int bytes_received = 0;
 	while (bytes_received < length) {
 		int rc = recv(sockfd, buffer + bytes_received, length - bytes_received, 0);
@@ -133,7 +133,7 @@ int main(int argc, char *argv[]) {
 	CHECK(len >= 0, "send");
 
 	// Get the other party public key
-	char buf_pubkey_theirs[256];
+	unsigned char buf_pubkey_theirs[256];
 	my_receive(client_sockfd, buf_pubkey_theirs, 256);
 	printf("[client] Received public key from server...\n");
 	printf("[client] The received public key is: ");
@@ -145,7 +145,7 @@ int main(int argc, char *argv[]) {
 	// Obtain the secret key
 
 	// TODO 3:get the public key into the BIGNUM buffer pub_key_theirs (what might correspond to BN_bn2bin ?)
-	BIGNUM *pub_key_theirs = BN_bin2bn((const unsigned char *)buf_pubkey_theirs, PUB_KEY_LEN, NULL);
+	BIGNUM *pub_key_theirs = BN_bin2bn(buf_pubkey_theirs, PUB_KEY_LEN, NULL);
 	CHECK(pub_key_theirs != NULL, "BN_bin2bn");
 
 	// TODO 4: compute the secret key from our DH structure and the other party public key
