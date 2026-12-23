@@ -22,5 +22,6 @@
 EVP_PKEY *__read_pg_from_file(const char *filename);
 void my_receive(int sockfd, unsigned char *buffer, int length);
 void send_all(int sockfd, const unsigned char *buffer, size_t length);
+void write_all(int fd, const unsigned char *buffer, size_t length);
 
 #endif

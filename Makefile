@@ -5,7 +5,7 @@ LDFLAGS  = -L$(OPENSSL_PREFIX)/lib -lcrypto
 
 all: .obj/dhe .obj/dhe_server
 
-.obj/dhe: dhe.c dhe_read_pg_from_file.c dhe_my_receive.c dhe_send_all.c
+.obj/dhe: dhe.c dhe_read_pg_from_file.c dhe_my_receive.c dhe_send_all.c dhe_write_all.c
 	@mkdir -p .obj
 	$(CC) $(CPPFLAGS) $(CFLAGS) $^ -o $@ $(LDFLAGS)
 
