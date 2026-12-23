@@ -51,7 +51,7 @@ Or use the default Makefile targets:
 Verify that both sides print the same exchanged secret key and that the received file matches the original
 (`diff <file_to_send> <output_file>`).
 
-AI Usage Disclosure
+AI Use
 -------------------
 An AI coding assistant was used during this lab to:
 - Reformat `dhe.c` after manually formatting `dhe_server.c` to my personal liking (too lazy to do it twice)
@@ -61,3 +61,4 @@ An AI coding assistant was used during this lab to:
 - Convert legacy declarations to modern ones in order to compile without `-Wno-deprecated-declarations`
 - Explain OpenSSL `const` pointer semantics, `clangd` configuration issues, and usage details.
 - Reduce code repetition by extracting common functions into separate C files
+- After writing one huge main function, AI was used to extract smaller functions into their own files
