@@ -77,10 +77,12 @@ int main(int argc, char *argv[]) {
 	// Check the function DH_generate_key
 	// See documentation at:
 	// https://www.openssl.org/docs/man1.1.0/crypto/
+	CHECK(DH_generate_key(tdh) == 1, "DH_generate_key");
 
 	// TODO 2: obtain the public and private keys in the BIGNUM structs
 	// pub_key and priv_key. Check what methods (DH_get..) may help you do that
 	BIGNUM *pub_key, *priv_key;
+	DH_get0_key(tdh, &pub_key, &priv_key);
 
 	// Export public key to binary and print it
 	int n = BN_num_bytes(pub_key);
@@ -143,11 +145,14 @@ int main(int argc, char *argv[]) {
 	// Obtain the secret key
 
 	// TODO 3:get the public key into the BIGNUM buffer pub_key_theirs (what might correspond to BN_bn2bin ?)
-	BIGNUM *pub_key_theirs;
+	BIGNUM *pub_key_theirs = BN_bin2bn((const unsigned char *)buf_pubkey_theirs, PUB_KEY_LEN, NULL);
+	CHECK(pub_key_theirs != NULL, "BN_bin2bn");
 
 	// TODO 4: compute the secret key from our DH structure and the other party public key
 	// return the length in the integer n, although we expect it to be PUB_KEY_LEN
 	unsigned char buf_secret_key[256];
+	n = DH_compute_key(buf_secret_key, pub_key_theirs, tdh);
+	CHECK(n >= 0, "DH_compute_key");
 
 	// Print exchanged secret key
 	printf("[client] Exchanged secret key has %d bytes\n", n);
@@ -157,6 +162,7 @@ int main(int argc, char *argv[]) {
 	}
 	printf("\n");
 
+	BN_free(pub_key_theirs);
 	DH_free(tdh);
 	return 0;
 }
