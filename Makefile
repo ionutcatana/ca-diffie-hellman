@@ -1,6 +1,6 @@
 OPENSSL_PREFIX := $(shell brew --prefix openssl@3)
 CPPFLAGS = -I$(OPENSSL_PREFIX)/include
-CFLAGS   = -Wall -Wno-deprecated-declarations -Wno-unused-variable
+CFLAGS   = -Wall -Werror -Wno-deprecated-declarations
 LDFLAGS  = -L$(OPENSSL_PREFIX)/lib -lcrypto
 
 all: .obj/dhe .obj/dhe_server
