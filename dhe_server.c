@@ -7,6 +7,7 @@
 #include <sys/socket.h>
 #include <arpa/inet.h>
 #include <fcntl.h>
+#include <stdint.h>
 #include <unistd.h>
 
 #include "dhe.h"
@@ -159,10 +160,56 @@ int main(int argc, char *argv[]) {
 		}
 		printf("\n");
 
-		// Derive AES-256 key from DH secret, send random IV, and send encrypted file
+		// Post-quantum ML-KEM-768 key exchange
+		uint32_t net_kem_pub_len = 0;
+		my_receive(connect_fd, (unsigned char *)&net_kem_pub_len, sizeof(net_kem_pub_len));
+		size_t kem_pub_len = ntohl(net_kem_pub_len);
+		CHECK(kem_pub_len > 0 && kem_pub_len <= 4096, "kem_pub_len");
+		unsigned char *kem_pub = malloc(kem_pub_len);
+		CHECK(kem_pub != NULL, "malloc");
+		my_receive(connect_fd, kem_pub, (int)kem_pub_len);
+
+		EVP_PKEY *kem_pkey = EVP_PKEY_new_raw_public_key_ex(NULL, "ML-KEM-768", NULL, kem_pub, kem_pub_len);
+		CHECK(kem_pkey != NULL, "EVP_PKEY_new_raw_public_key_ex");
+		free(kem_pub);
+
+		EVP_PKEY_CTX *kem_ctx = EVP_PKEY_CTX_new_from_pkey(NULL, kem_pkey, NULL);
+		CHECK(kem_ctx != NULL, "EVP_PKEY_CTX_new_from_pkey");
+		CHECK(EVP_PKEY_encapsulate_init(kem_ctx, NULL) == 1, "EVP_PKEY_encapsulate_init");
+
+		size_t kem_ct_len = 0, kem_secret_len = 0;
+		CHECK(EVP_PKEY_encapsulate(kem_ctx, NULL, &kem_ct_len, NULL, &kem_secret_len) == 1, "EVP_PKEY_encapsulate");
+		unsigned char *kem_ct = malloc(kem_ct_len);
+		unsigned char *kem_secret = malloc(kem_secret_len);
+		CHECK(kem_ct != NULL && kem_secret != NULL, "malloc");
+		CHECK(EVP_PKEY_encapsulate(kem_ctx, kem_ct, &kem_ct_len, kem_secret, &kem_secret_len) == 1, "EVP_PKEY_encapsulate");
+
+		uint32_t net_kem_ct_len = htonl((uint32_t)kem_ct_len);
+		send_all(connect_fd, (const unsigned char *)&net_kem_ct_len, sizeof(net_kem_ct_len));
+		send_all(connect_fd, kem_ct, kem_ct_len);
+
+		printf("[server] ML-KEM-768 shared secret has %zu bytes\n", kem_secret_len);
+		printf("[server] The ML-KEM-768 shared secret is: ");
+		for (size_t k = 0; k < kem_secret_len; k++) {
+			printf("%02X", kem_secret[k]);
+		}
+		printf("\n");
+
+		// Derive AES-256 key from SHA-256(DH secret || ML-KEM-768 secret), send random IV, and send encrypted file
 		unsigned char key[EVP_MAX_MD_SIZE];
 		unsigned int key_len = 0;
-		CHECK(EVP_Digest(buf_secret_key, (size_t)n, key, &key_len, EVP_sha256(), NULL) == 1, "EVP_Digest");
+		EVP_MD_CTX *md_ctx = EVP_MD_CTX_new();
+		CHECK(md_ctx != NULL, "EVP_MD_CTX_new");
+		CHECK(EVP_DigestInit_ex(md_ctx, EVP_sha256(), NULL) == 1, "EVP_DigestInit_ex");
+		CHECK(EVP_DigestUpdate(md_ctx, buf_secret_key, (size_t)n) == 1, "EVP_DigestUpdate");
+		CHECK(EVP_DigestUpdate(md_ctx, kem_secret, kem_secret_len) == 1, "EVP_DigestUpdate");
+		CHECK(EVP_DigestFinal_ex(md_ctx, key, &key_len) == 1, "EVP_DigestFinal_ex");
+		EVP_MD_CTX_free(md_ctx);
+
+		free(kem_secret);
+		free(kem_ct);
+		EVP_PKEY_CTX_free(kem_ctx);
+		EVP_PKEY_free(kem_pkey);
 
 		unsigned char iv[16];
 		CHECK(RAND_bytes(iv, sizeof(iv)) == 1, "RAND_bytes");

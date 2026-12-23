@@ -7,6 +7,7 @@
 #include <arpa/inet.h>
 #include <sys/time.h>
 #include <fcntl.h>
+#include <stdint.h>
 #include <unistd.h>
 
 #include "dhe.h"
@@ -36,6 +37,16 @@ void my_receive(int sockfd, unsigned char *buffer, int length) {
 		CHECK(rc >= 0, "recv");
 
 		bytes_received += rc;
+	}
+}
+
+void send_all(int sockfd, const unsigned char *buffer, size_t length) {
+	size_t bytes_sent = 0;
+	while (bytes_sent < length) {
+		ssize_t rc = send(sockfd, buffer + bytes_sent, length - bytes_sent, 0);
+		CHECK(rc >= 0, "send");
+
+		bytes_sent += rc;
 	}
 }
 
@@ -164,10 +175,61 @@ int main(int argc, char *argv[]) {
 	}
 	printf("\n");
 
-	// Derive AES-256 key from DH secret, receive IV, and decrypt incoming file
+	// Post-quantum ML-KEM-768 key exchange
+	EVP_PKEY *kem_pkey = EVP_PKEY_Q_keygen(NULL, NULL, "ML-KEM-768");
+	CHECK(kem_pkey != NULL, "EVP_PKEY_Q_keygen");
+
+	size_t kem_pub_len = 0;
+	CHECK(EVP_PKEY_get_raw_public_key(kem_pkey, NULL, &kem_pub_len) == 1, "EVP_PKEY_get_raw_public_key");
+	unsigned char *kem_pub = malloc(kem_pub_len);
+	CHECK(kem_pub != NULL, "malloc");
+	CHECK(EVP_PKEY_get_raw_public_key(kem_pkey, kem_pub, &kem_pub_len) == 1, "EVP_PKEY_get_raw_public_key");
+
+	uint32_t net_kem_pub_len = htonl((uint32_t)kem_pub_len);
+	send_all(client_sockfd, (const unsigned char *)&net_kem_pub_len, sizeof(net_kem_pub_len));
+	send_all(client_sockfd, kem_pub, kem_pub_len);
+	free(kem_pub);
+
+	uint32_t net_kem_ct_len = 0;
+	my_receive(client_sockfd, (unsigned char *)&net_kem_ct_len, sizeof(net_kem_ct_len));
+	size_t kem_ct_len = ntohl(net_kem_ct_len);
+	CHECK(kem_ct_len > 0 && kem_ct_len <= 4096, "kem_ct_len");
+	unsigned char *kem_ct = malloc(kem_ct_len);
+	CHECK(kem_ct != NULL, "malloc");
+	my_receive(client_sockfd, kem_ct, (int)kem_ct_len);
+
+	EVP_PKEY_CTX *kem_ctx = EVP_PKEY_CTX_new_from_pkey(NULL, kem_pkey, NULL);
+	CHECK(kem_ctx != NULL, "EVP_PKEY_CTX_new_from_pkey");
+	CHECK(EVP_PKEY_decapsulate_init(kem_ctx, NULL) == 1, "EVP_PKEY_decapsulate_init");
+
+	size_t kem_secret_len = 0;
+	CHECK(EVP_PKEY_decapsulate(kem_ctx, NULL, &kem_secret_len, kem_ct, kem_ct_len) == 1, "EVP_PKEY_decapsulate");
+	unsigned char *kem_secret = malloc(kem_secret_len);
+	CHECK(kem_secret != NULL, "malloc");
+	CHECK(EVP_PKEY_decapsulate(kem_ctx, kem_secret, &kem_secret_len, kem_ct, kem_ct_len) == 1, "EVP_PKEY_decapsulate");
+
+	printf("[client] ML-KEM-768 shared secret has %zu bytes\n", kem_secret_len);
+	printf("[client] The ML-KEM-768 shared secret is: ");
+	for (size_t k = 0; k < kem_secret_len; k++) {
+		printf("%02X", kem_secret[k]);
+	}
+	printf("\n");
+
+	// Derive AES-256 key from SHA-256(DH secret || ML-KEM-768 secret), receive IV, and decrypt file
 	unsigned char key[EVP_MAX_MD_SIZE];
 	unsigned int key_len = 0;
-	CHECK(EVP_Digest(buf_secret_key, (size_t)n, key, &key_len, EVP_sha256(), NULL) == 1, "EVP_Digest");
+	EVP_MD_CTX *md_ctx = EVP_MD_CTX_new();
+	CHECK(md_ctx != NULL, "EVP_MD_CTX_new");
+	CHECK(EVP_DigestInit_ex(md_ctx, EVP_sha256(), NULL) == 1, "EVP_DigestInit_ex");
+	CHECK(EVP_DigestUpdate(md_ctx, buf_secret_key, (size_t)n) == 1, "EVP_DigestUpdate");
+	CHECK(EVP_DigestUpdate(md_ctx, kem_secret, kem_secret_len) == 1, "EVP_DigestUpdate");
+	CHECK(EVP_DigestFinal_ex(md_ctx, key, &key_len) == 1, "EVP_DigestFinal_ex");
+	EVP_MD_CTX_free(md_ctx);
+
+	free(kem_secret);
+	free(kem_ct);
+	EVP_PKEY_CTX_free(kem_ctx);
+	EVP_PKEY_free(kem_pkey);
 
 	unsigned char iv[16];
 	my_receive(client_sockfd, iv, sizeof(iv));
