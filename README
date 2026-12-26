@@ -10,8 +10,8 @@ server-to-client file transfer.
 
 How It Works
 ------------
-1. The server generates an ML-DSA-65 identity key pair (`EVP_PKEY_Q_keygen`, optionally rotated per connection with `-r`)
-   and exports its public key in DER format (`i2d_PUBKEY`).
+1. The server generates an ML-DSA-65 identity key pair (`EVP_PKEY_Q_keygen`, optionally rotated per connection with
+   `-r`) and exports its public key in DER format (`i2d_PUBKEY`).
 2. Both client and server read the 2048-bit DH parameters (P and G) from `dhparam.pem` (`PEM_read_bio_Parameters`) and
    generate their own DH key pairs using OpenSSL 3.6 `EVP_PKEY` (`EVP_PKEY_keygen`).
 3. Server authentication and TOFU:
@@ -61,8 +61,3 @@ To test TOFU mismatch detection, restart the server (or run with `-r`) and conne
 
 Verify that both sides print the same exchanged secrets and that the received file matches the original
 (`diff <file_to_send> <output_file>`).
-
-AI Use
--------------------
-An AI coding assistant was used during this lab to:
-I’m
