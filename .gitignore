@@ -4,3 +4,4 @@ compile_commands.json
 recv_file
 distrib
 .DS_Store
+known_hosts
