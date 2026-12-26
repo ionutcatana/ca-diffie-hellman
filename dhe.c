@@ -1,7 +1,6 @@
 #include <openssl/evp.h>
 #include <sys/socket.h>
 #include <arpa/inet.h>
-#include <sys/time.h>
 #include <fcntl.h>
 #include <stdint.h>
 #include <unistd.h>
@@ -25,10 +24,7 @@ static int connect_to_server(const char *server_ip, unsigned int server_port) {
 	socklen_t server_len = sizeof(server_addr);
 
 	/* Connect */
-	struct timeval start, connect_done;
-	gettimeofday(&start, NULL);
 	int ret = connect(client_sockfd, (struct sockaddr *) &server_addr, server_len);
-	gettimeofday(&connect_done, NULL);
 	CHECK(ret >= 0, "connect");
 
 	printf("[client] Connected to %d\n", server_port);
@@ -81,7 +77,6 @@ static void receive_and_decrypt_file(int sockfd, int file_fd, const char *filena
 	CHECK(ctx != NULL, "EVP_CIPHER_CTX_new");
 	CHECK(EVP_DecryptInit_ex(ctx, EVP_aes_256_cbc(), NULL, key, iv) == 1, "EVP_DecryptInit_ex");
 
-	struct timeval transfer_done;
 	unsigned char buf[MAXSIZE];
 	unsigned char outbuf[MAXSIZE + EVP_MAX_BLOCK_LENGTH];
 	int outlen = 0;
@@ -98,7 +93,6 @@ static void receive_and_decrypt_file(int sockfd, int file_fd, const char *filena
 	write_all(file_fd, outbuf, (size_t)outlen);
 	total += outlen;
 
-	gettimeofday(&transfer_done, NULL);
 	printf("[client] Received and decrypted %d bytes into %s\n", total, filename);
 
 	EVP_CIPHER_CTX_free(ctx);
