@@ -29,5 +29,15 @@ int compute_dh_secret(EVP_PKEY *dh_params, EVP_PKEY *dh_pkey, const unsigned cha
 		      unsigned char *buf_secret_key, size_t secret_buf_len);
 void derive_aes_key(const unsigned char *dh_secret, size_t dh_len, const unsigned char *kem_secret,
 		    size_t kem_len, unsigned char *key);
+EVP_PKEY *generate_sig_keypair(void);
+unsigned char *export_pubkey_der(EVP_PKEY *pkey, size_t *out_len);
+EVP_PKEY *import_pubkey_der(const unsigned char *der, size_t len);
+void sign_pubkeys(EVP_PKEY *sig_pkey, const unsigned char *sig_pub_der, size_t sig_pub_len,
+		  const unsigned char *dh_pub, size_t dh_pub_len, unsigned char **sig, size_t *sig_len);
+int verify_pubkeys(EVP_PKEY *sig_pkey, const unsigned char *sig_pub_der, size_t sig_pub_len,
+		   const unsigned char *dh_pub, size_t dh_pub_len, const unsigned char *sig, size_t sig_len);
+
+int tofu_verify_or_store(const char *known_hosts_path, const char *host,
+			 const unsigned char *pub_der, size_t pub_len);
 
 #endif

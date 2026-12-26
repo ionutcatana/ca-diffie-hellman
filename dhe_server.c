@@ -97,12 +97,30 @@ static void encrypt_and_send_file(int sockfd, const char *filename, const unsign
 }
 
 static void handle_client(int connect_fd, EVP_PKEY *dh_params, EVP_PKEY *dh_pkey,
-			  const unsigned char *buf_pubkey_ours, int pub_len, const char *filename) {
+			  const unsigned char *buf_pubkey_ours, int pub_len,
+			  EVP_PKEY *sig_pkey, const unsigned char *sig_pub_der, size_t sig_pub_len,
+			  const char *filename) {
 	printf("[server] Got a request...\n");
 
-	printf("[server] Sending public key...\n");
-	int len = send(connect_fd, buf_pubkey_ours, pub_len, 0);
-	CHECK(len >= 0, "send");
+	// Send server's signature public key (DER, length-prefixed)
+	uint32_t net_sig_pub_len = htonl((uint32_t)sig_pub_len);
+	send_all(connect_fd, (const unsigned char *)&net_sig_pub_len, sizeof(net_sig_pub_len));
+	send_all(connect_fd, sig_pub_der, sig_pub_len);
+	printf("[server] Sent signature public key (%zu bytes)...\n", sig_pub_len);
+
+	// Send server's DH public key
+	printf("[server] Sending DH public key...\n");
+	send_all(connect_fd, buf_pubkey_ours, (size_t)pub_len);
+
+	// Sign (sig_pub_der || buf_pubkey_ours) and send signature (length-prefixed)
+	unsigned char *sig = NULL;
+	size_t sig_len = 0;
+	sign_pubkeys(sig_pkey, sig_pub_der, sig_pub_len, buf_pubkey_ours, (size_t)pub_len, &sig, &sig_len);
+	uint32_t net_sig_len = htonl((uint32_t)sig_len);
+	send_all(connect_fd, (const unsigned char *)&net_sig_len, sizeof(net_sig_len));
+	send_all(connect_fd, sig, sig_len);
+	printf("[server] Sent signature (%zu bytes)...\n", sig_len);
+	free(sig);
 
 	unsigned char buf_pubkey_theirs[256];
 	my_receive(connect_fd, buf_pubkey_theirs, 256);
@@ -111,8 +129,8 @@ static void handle_client(int connect_fd, EVP_PKEY *dh_params, EVP_PKEY *dh_pkey
 
 	unsigned char buf_secret_key[256];
 	int n = compute_dh_secret(dh_params, dh_pkey, buf_pubkey_theirs, buf_secret_key, sizeof(buf_secret_key));
-	printf("[client] Exchanged secret key has %d bytes\n", n);
-	print_hex("[client] The exchanged secret key is: ", buf_secret_key, (size_t)n);
+	printf("[server] Exchanged secret key has %d bytes\n", n);
+	print_hex("[server] The exchanged secret key is: ", buf_secret_key, (size_t)n);
 
 	// Post-quantum ML-KEM-768 key exchange
 	unsigned char *kem_secret = NULL;
@@ -121,8 +139,8 @@ static void handle_client(int connect_fd, EVP_PKEY *dh_params, EVP_PKEY *dh_pkey
 	printf("[server] ML-KEM-768 shared secret has %zu bytes\n", kem_secret_len);
 	print_hex("[server] The ML-KEM-768 shared secret is: ", kem_secret, kem_secret_len);
 
-	// Derive AES-256 key from SHA-256(DH secret || ML-KEM-768 secret), send random IV, and send encrypted file
-	unsigned char key[EVP_MAX_MD_SIZE];
+	// Derive AES-256 key via HKDF-SHA256 from (DH secret || ML-KEM-768 secret), send random IV, and send encrypted file
+	unsigned char key[32];
 	derive_aes_key(buf_secret_key, (size_t)n, kem_secret, kem_secret_len, key);
 	free(kem_secret);
 
@@ -133,10 +151,11 @@ int main(int argc, char *argv[]) {
 	unsigned int serv_port = 1337;
 	char *serv_ip = "127.0.0.1";
 	char *filename = "smallfile.dat";
+	int rotate_key = 0;
 
 	// get arg params
 	int opt = 0;
-	while ((opt = getopt(argc, argv, "i:p:f:")) != -1) {
+	while ((opt = getopt(argc, argv, "i:p:f:r")) != -1) {
 		switch (opt) {
 		case 'i':
 			serv_ip = optarg;
@@ -147,8 +166,11 @@ int main(int argc, char *argv[]) {
 		case 'f':
 			filename = optarg;
 			break;
+		case 'r':
+			rotate_key = 1;
+			break;
 		default:
-			fprintf(stderr, "Usage %s [-i IP] [-p PORT] [-f FILENAME]\n", argv[0]);
+			fprintf(stderr, "Usage %s [-i IP] [-p PORT] [-f FILENAME] [-r]\n", argv[0]);
 			exit(EXIT_FAILURE);
 		}
 	}
@@ -160,6 +182,13 @@ int main(int argc, char *argv[]) {
 	EVP_PKEY *dh_pkey = generate_dh_keypair(dh_params, buf_pubkey_ours, &n, "[server]");
 	print_hex("[server] Our public key is: ", buf_pubkey_ours, (size_t)n);
 
+	// generate ML-DSA-65 key pair for post-quantum server authentication
+	EVP_PKEY *sig_pkey = generate_sig_keypair();
+	size_t sig_pub_len = 0;
+	unsigned char *sig_pub_der = export_pubkey_der(sig_pkey, &sig_pub_len);
+	printf("[server] Generated ML-DSA-65 identity key (%zu bytes DER public key)%s\n",
+	       sig_pub_len, rotate_key ? " [rotating per connection]" : "");
+
 	int listen_fd = setup_listen_socket(serv_ip, serv_port);
 
 	/* Accept incoming connections */
@@ -169,11 +198,22 @@ int main(int argc, char *argv[]) {
 		int connect_fd = accept(listen_fd, (struct sockaddr *) &client_addr, &client_len);
 		CHECK(connect_fd >= 0, "accept");
 
-		handle_client(connect_fd, dh_params, dh_pkey, buf_pubkey_ours, n, filename);
+		if (rotate_key) {
+			free(sig_pub_der);
+			EVP_PKEY_free(sig_pkey);
+			sig_pkey = generate_sig_keypair();
+			sig_pub_der = export_pubkey_der(sig_pkey, &sig_pub_len);
+			printf("[server] Rotated ML-DSA-65 identity key (%zu bytes DER public key)\n", sig_pub_len);
+		}
+
+		handle_client(connect_fd, dh_params, dh_pkey, buf_pubkey_ours, n,
+			      sig_pkey, sig_pub_der, sig_pub_len, filename);
 		close(connect_fd);
 	}
 
 	close(listen_fd);
+	free(sig_pub_der);
+	EVP_PKEY_free(sig_pkey);
 	EVP_PKEY_free(dh_pkey);
 	EVP_PKEY_free(dh_params);
 	return 0;

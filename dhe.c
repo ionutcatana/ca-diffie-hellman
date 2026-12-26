@@ -108,10 +108,11 @@ int main(int argc, char *argv[]) {
 	unsigned int server_port = 1337;
 	char *server_ip = "127.0.0.1";
 	char *filename = "recv_file";
+	char *known_hosts = "known_hosts";
 
 	// Get arguments
 	int opt = 0;
-	while ((opt = getopt(argc, argv, "i:p:f:")) != -1) {
+	while ((opt = getopt(argc, argv, "i:p:f:k:")) != -1) {
 		switch (opt) {
 		case 'i':
 			server_ip = optarg;
@@ -122,8 +123,11 @@ int main(int argc, char *argv[]) {
 		case 'f':
 			filename = optarg;
 			break;
+		case 'k':
+			known_hosts = optarg;
+			break;
 		default:
-			fprintf(stderr, "Usage %s [-i SERVER_IP] [-p PORT] [-f RECV_FILENAME]\n", argv[0]);
+			fprintf(stderr, "Usage %s [-i SERVER_IP] [-p PORT] [-f RECV_FILENAME] [-k KNOWN_HOSTS]\n", argv[0]);
 			exit(EXIT_FAILURE);
 		}
 	}
@@ -140,15 +144,64 @@ int main(int argc, char *argv[]) {
 	CHECK(file_fd >= 0, "open");
 	int client_sockfd = connect_to_server(server_ip, server_port);
 
-	// Exchange DH public keys
-	printf("[client] Sending public key...\n");
-	int len = send(client_sockfd, buf_pubkey_ours, n, 0);
-	CHECK(len >= 0, "send");
+	// Receive server's signature public key (DER, length-prefixed)
+	uint32_t net_sig_pub_len = 0;
+	my_receive(client_sockfd, (unsigned char *)&net_sig_pub_len, sizeof(net_sig_pub_len));
+	size_t sig_pub_len = ntohl(net_sig_pub_len);
+	CHECK(sig_pub_len > 0 && sig_pub_len <= 16384, "sig_pub_len");
+	unsigned char *sig_pub_der = malloc(sig_pub_len);
+	CHECK(sig_pub_der != NULL, "malloc");
+	my_receive(client_sockfd, sig_pub_der, (int)sig_pub_len);
+	printf("[client] Received server signature public key (%zu bytes)...\n", sig_pub_len);
 
+	// Receive server's DH public key
 	unsigned char buf_pubkey_theirs[256];
 	my_receive(client_sockfd, buf_pubkey_theirs, 256);
-	printf("[client] Received public key from server...\n");
+	printf("[client] Received DH public key from server...\n");
 	print_hex("[client] The received public key is: ", buf_pubkey_theirs, PUB_KEY_LEN);
+
+	// Receive server's signature over (sig_pub_der || buf_pubkey_theirs)
+	uint32_t net_sig_len = 0;
+	my_receive(client_sockfd, (unsigned char *)&net_sig_len, sizeof(net_sig_len));
+	size_t sig_len = ntohl(net_sig_len);
+	CHECK(sig_len > 0 && sig_len <= 16384, "sig_len");
+	unsigned char *sig = malloc(sig_len);
+	CHECK(sig != NULL, "malloc");
+	my_receive(client_sockfd, sig, (int)sig_len);
+	printf("[client] Received server signature (%zu bytes)...\n", sig_len);
+
+	// TOFU: verify server's public key against known_hosts (or store on first use)
+	if (!tofu_verify_or_store(known_hosts, server_ip, sig_pub_der, sig_pub_len)) {
+		free(sig);
+		free(sig_pub_der);
+		close(file_fd);
+		close(client_sockfd);
+		EVP_PKEY_free(dh_pkey);
+		EVP_PKEY_free(dh_params);
+		exit(EXIT_FAILURE);
+	}
+
+	// Verify server's signature
+	EVP_PKEY *sig_pkey = import_pubkey_der(sig_pub_der, sig_pub_len);
+	if (!verify_pubkeys(sig_pkey, sig_pub_der, sig_pub_len, buf_pubkey_theirs, PUB_KEY_LEN, sig, sig_len)) {
+		fprintf(stderr, "[client] ERROR: Server signature verification failed!\n");
+		free(sig);
+		free(sig_pub_der);
+		EVP_PKEY_free(sig_pkey);
+		close(file_fd);
+		close(client_sockfd);
+		EVP_PKEY_free(dh_pkey);
+		EVP_PKEY_free(dh_params);
+		exit(EXIT_FAILURE);
+	}
+	printf("[client] Server signature verified successfully!\n");
+	free(sig);
+	free(sig_pub_der);
+	EVP_PKEY_free(sig_pkey);
+
+	// Send client's DH public key
+	printf("[client] Sending public key...\n");
+	send_all(client_sockfd, buf_pubkey_ours, (size_t)n);
 
 	unsigned char buf_secret_key[256];
 	n = compute_dh_secret(dh_params, dh_pkey, buf_pubkey_theirs, buf_secret_key, sizeof(buf_secret_key));
@@ -162,8 +215,8 @@ int main(int argc, char *argv[]) {
 	printf("[client] ML-KEM-768 shared secret has %zu bytes\n", kem_secret_len);
 	print_hex("[client] The ML-KEM-768 shared secret is: ", kem_secret, kem_secret_len);
 
-	// Derive AES-256 key from SHA-256(DH secret || ML-KEM-768 secret), receive IV, and decrypt file
-	unsigned char key[EVP_MAX_MD_SIZE];
+	// Derive AES-256 key via HKDF-SHA256 from (DH secret || ML-KEM-768 secret), receive IV, and decrypt file
+	unsigned char key[32];
 	derive_aes_key(buf_secret_key, (size_t)n, kem_secret, kem_secret_len, key);
 	free(kem_secret);
 
